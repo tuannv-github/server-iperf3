@@ -174,23 +174,45 @@ function updateCard(el,s){
   el.querySelector('[data-a="start"]').disabled=up;
   el.querySelector('[data-a="stop"]').disabled=!up;
   el.querySelector(".conns .c").textContent=s.client_count;
-  const pe=el.querySelector(".peers"); pe.innerHTML="";
-  if(!s.clients.length){ pe.innerHTML='<div class="none">no clients</div>'; }
-  else s.clients.forEach(p=>{const d=document.createElement("div");d.className="peer";
-    d.innerHTML=`<span>${p}</span><button class="danger sm x">Close</button>`;
-    d.querySelector("button").onclick=()=>act(el,()=>POST(`/api/servers/${s.port}/disconnect`,{peer:p}));
-    pe.appendChild(d);});
-  const dw=el.querySelector(".dropwrap");
-  dw.innerHTML=s.client_count?'<button class="danger sm dropall" style="margin-top:8px">Disconnect all</button>':'';
-  if(s.client_count) dw.querySelector(".dropall").onclick=()=>act(el,()=>POST(`/api/servers/${s.port}/disconnect`,{}));
+  // only rebuild the connection list when it actually changed (avoids DOM churn
+  // under an open log pane)
+  const sig=s.clients.join(",");
+  if(el._peersig!==sig){
+    el._peersig=sig;
+    const pe=el.querySelector(".peers"); pe.innerHTML="";
+    if(!s.clients.length){ pe.innerHTML='<div class="none">no clients</div>'; }
+    else s.clients.forEach(p=>{const d=document.createElement("div");d.className="peer";
+      d.innerHTML=`<span>${p}</span><button class="danger sm x">Close</button>`;
+      d.querySelector("button").onclick=()=>act(el,()=>POST(`/api/servers/${s.port}/disconnect`,{peer:p}));
+      pe.appendChild(d);});
+    const dw=el.querySelector(".dropwrap");
+    dw.innerHTML=s.client_count?'<button class="danger sm dropall" style="margin-top:8px">Disconnect all</button>':'';
+    if(s.client_count) dw.querySelector(".dropall").onclick=()=>act(el,()=>POST(`/api/servers/${s.port}/disconnect`,{}));
+  }
 }
 
 function renderServers(list){
-  const box=$("servers"); const seen=new Set();
+  const box=$("servers");
+  if(!list.length){
+    Object.keys(cards).forEach(p=>{ if(logWs[p]){try{logWs[p].close();}catch(_){} delete logWs[p];} });
+    for(const k in cards) delete cards[k];
+    box.innerHTML='<div class="card"><div class="none">No servers — deploy some above.</div></div>';
+    return;
+  }
+  // clear a leftover "empty" note
+  if(box.firstElementChild && !box.firstElementChild.classList.contains("srv")) box.innerHTML="";
   list.sort((a,b)=>a.port-b.port);
-  list.forEach(s=>{ seen.add(s.port); let el=cards[s.port]; if(!el){el=buildCard(s.port);cards[s.port]=el;} updateCard(el,s); box.appendChild(el); });
+  const seen=new Set();
+  list.forEach((s,idx)=>{ seen.add(s.port);
+    let el=cards[s.port];
+    if(!el){                                   // NEW card: insert in sorted place; never move existing ones
+      el=buildCard(s.port); cards[s.port]=el;
+      const after=list.slice(idx+1).map(x=>cards[x.port]).find(Boolean);
+      box.insertBefore(el, after||null);
+    }
+    updateCard(el,s);                          // existing cards are updated in place (no re-append)
+  });
   Object.keys(cards).map(Number).forEach(p=>{ if(!seen.has(p)){ if(logWs[p]){try{logWs[p].close();}catch(_){} delete logWs[p];} cards[p].remove(); delete cards[p]; } });
-  if(!list.length) box.innerHTML='<div class="card"><div class="none">No servers — deploy some above.</div></div>';
 }
 
 // ---- live log streaming per card ----

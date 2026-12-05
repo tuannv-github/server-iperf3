@@ -39,14 +39,19 @@ if systemctl list-unit-files | grep -q '^iperf3-server.service'; then
   sudo systemctl daemon-reload
 fi
 
-# --- ensure a default server on :5201 exists ---
-if [ ! -f "$APP_DIR/servers/5201.env" ]; then
-  echo 'IPERF3_ARGS=-s -p 5201' | sudo tee "$APP_DIR/servers/5201.env" >/dev/null
-  sudo chown "$WEB_USER":"$WEB_USER" "$APP_DIR/servers/5201.env"
-fi
-sudo systemctl enable iperf3@5201.service
-sudo systemctl reset-failed iperf3@5201.service 2>/dev/null || true
-sudo systemctl restart iperf3@5201.service
+# --- ensure the default server pool exists (16 ports: BASE_PORT .. +15) ---
+BASE_PORT="${BASE_PORT:-5201}"
+NUM_PORTS="${NUM_PORTS:-16}"
+echo "==> default server pool: ${NUM_PORTS} ports from ${BASE_PORT}"
+for ((p=BASE_PORT; p<BASE_PORT+NUM_PORTS; p++)); do
+  if [ ! -f "$APP_DIR/servers/$p.env" ]; then
+    echo "IPERF3_ARGS=-s -p $p" | sudo tee "$APP_DIR/servers/$p.env" >/dev/null
+    sudo chown "$WEB_USER":"$WEB_USER" "$APP_DIR/servers/$p.env"
+  fi
+  sudo systemctl enable "iperf3@$p.service" >/dev/null 2>&1 || true
+  sudo systemctl reset-failed "iperf3@$p.service" 2>/dev/null || true
+  sudo systemctl restart "iperf3@$p.service"
+done
 
 echo "==> web + mcp services (restart to load updated code)"
 sudo systemctl enable iperf3-web.service iperf3-mcp.service
@@ -62,4 +67,4 @@ echo "DONE."
 echo "  Console   : http://$IP:8080"
 echo "  API docs  : http://$IP:8080/docs   (Swagger)   ·   /redoc   ·   /openapi.json"
 echo "  MCP        : http://$IP:8765/mcp   (streamable HTTP)"
-echo "  default server: iperf3 -c $IP -p 5201"
+echo "  default pool  : ${NUM_PORTS} servers on ports ${BASE_PORT}..$((BASE_PORT+NUM_PORTS-1))  (e.g. iperf3 -c $IP -p ${BASE_PORT})"

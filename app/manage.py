@@ -134,7 +134,9 @@ def _spawn(port):
     if not cfg:
         return
     bind = cfg.get("bind", "0.0.0.0")
-    args = [IPERF3, "-s", "-p", str(port)]
+    # --forceflush: flush interval output each second instead of block-buffering
+    # to the log file, so `tail -F` (the console's live log) streams smoothly.
+    args = [IPERF3, "-s", "-p", str(port), "--forceflush"]
     if bind and bind != "0.0.0.0":
         args += ["-B", bind]
     _ensure_dirs()

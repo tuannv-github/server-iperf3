@@ -1,0 +1,16 @@
+[Unit]
+Description=iPerf3 Throughput Console (FastAPI web UI + test driver)
+After=network-online.target iperf3-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fcp
+WorkingDirectory=/opt/iperf3-console
+ExecStart=/opt/iperf3-console/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8080
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

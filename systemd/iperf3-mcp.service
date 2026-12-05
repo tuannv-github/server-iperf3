@@ -1,0 +1,16 @@
+[Unit]
+Description=iPerf3 Server Console — MCP interface (streamable HTTP :8765/mcp)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fcp
+WorkingDirectory=/opt/iperf3-console
+ExecStart=/opt/iperf3-console/.venv/bin/python -m app.mcp_server
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

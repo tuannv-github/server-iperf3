@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>iPerf3 Server Console</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg0:#070b14; --bg1:#0b1120;
+    --surface:rgba(255,255,255,0.035); --surface-2:rgba(255,255,255,0.05);
+    --border:rgba(255,255,255,0.08); --border-2:rgba(255,255,255,0.13);
+    --text:#eef2f9; --text-dim:#93a0b8; --text-faint:#5e6b85;
+    --accent:#16E6A0; --accent2:#00C2D4; --accent-glow:#16E6A088;
+    --gold:#e8b923; --bad:#FF5A6E; --warn:#f5a623;
+    --shadow:0 18px 50px -22px rgba(0,0,0,0.7);
+    --sans:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+    --mono:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+    --display:'Space Grotesk',var(--sans);
+  }
+  html,body{height:100%}
+  body{font-family:var(--sans);color:var(--text);-webkit-font-smoothing:antialiased;
+    background:
+      radial-gradient(1200px 600px at 78% -10%, color-mix(in srgb,var(--accent) 14%,transparent), transparent 60%),
+      radial-gradient(1000px 700px at 8% 110%, color-mix(in srgb,var(--accent2) 11%,transparent), transparent 55%),
+      linear-gradient(180deg,var(--bg0),var(--bg1));background-attachment:fixed;min-height:100%}
+  .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+  .wrap{max-width:1100px;margin:0 auto;padding:22px clamp(14px,3vw,30px) 40px}
+
+  header{display:flex;align-items:center;gap:14px;margin-bottom:20px;flex-wrap:wrap}
+  .logo{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;
+    background:linear-gradient(135deg,var(--accent),var(--accent2));color:#042018;
+    font-family:var(--display);font-weight:700;font-size:19px;box-shadow:0 6px 20px -6px var(--accent-glow)}
+  h1{font-family:var(--display);font-weight:600;font-size:1.3rem;letter-spacing:-.01em;line-height:1.1}
+  h1 small{display:block;font-family:var(--sans);font-weight:400;font-size:.76rem;color:var(--text-dim);margin-top:2px}
+  .links{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+  .links a{font-size:.78rem;color:var(--text-dim);text-decoration:none;background:var(--surface);
+    border:1px solid var(--border);border-radius:9px;padding:7px 12px}
+  .links a:hover{border-color:var(--accent);color:var(--accent)}
+
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:16px;
+    padding:16px 18px;box-shadow:var(--shadow);backdrop-filter:blur(6px);margin-bottom:16px}
+  .label{font-size:.68rem;letter-spacing:.11em;text-transform:uppercase;color:var(--text-faint);
+    font-weight:600;margin-bottom:12px;font-family:var(--display)}
+
+  /* add bar */
+  .addbar{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
+  .addbar>div{flex:1;min-width:130px}
+  label.f{display:block;font-size:.7rem;letter-spacing:.04em;text-transform:uppercase;color:var(--text-dim);margin-bottom:5px}
+  select,input{width:100%;padding:9px 11px;font-size:15px;font-family:var(--sans);
+    background:var(--bg0);color:var(--text);border:1px solid var(--border-2);border-radius:9px}
+  select:focus,input:focus{outline:2px solid var(--accent);outline-offset:1px;border-color:var(--accent)}
+  button{font-family:var(--sans);font-size:.84rem;font-weight:600;border-radius:9px;padding:9px 14px;
+    cursor:pointer;border:1px solid var(--border-2);background:var(--bg0);color:var(--text)}
+  button:hover{border-color:var(--accent)} button:disabled{opacity:.45;cursor:default}
+  button.go{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#042018;border:0}
+  button.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,var(--border-2))}
+  button.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,var(--border-2))}
+  button.sm{padding:5px 10px;font-size:.76rem;font-weight:500}
+
+  /* server cards */
+  #servers{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+  .srv{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
+  .srv .top{display:flex;align-items:center;gap:11px;margin-bottom:12px}
+  .dot{width:12px;height:12px;border-radius:50%;background:var(--text-faint);flex:none}
+  .dot.up{background:var(--accent);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent) 20%,transparent)}
+  .dot.down{background:var(--bad);box-shadow:0 0 0 4px color-mix(in srgb,var(--bad) 20%,transparent)}
+  .srv .port{font-family:var(--display);font-weight:600;font-size:1.3rem;line-height:1}
+  .srv .meta{color:var(--text-dim);font-size:.78rem;margin-top:2px}
+  .srv .state{margin-left:auto;font-size:.74rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+  .srv .state.up{color:var(--accent)} .srv .state.down{color:var(--bad)}
+  .facts{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:.8rem;margin-bottom:12px}
+  .facts dt{color:var(--text-faint)} .facts dd{color:var(--text);font-family:var(--mono)}
+  .btns{display:flex;gap:7px;flex-wrap:wrap}
+  .conns{margin-top:12px;border-top:1px solid var(--border);padding-top:10px}
+  .conns .h{font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint);font-weight:600;margin-bottom:7px;display:flex}
+  .conns .h .c{margin-left:auto;color:var(--text-dim)}
+  .peer{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:.8rem;padding:4px 0}
+  .peer .x{margin-left:auto}
+  .none{color:var(--text-faint);font-size:.8rem}
+  pre.log{margin-top:10px;background:var(--bg0);border:1px solid var(--border);border-radius:9px;padding:9px 11px;
+    font-family:var(--mono);font-size:.72rem;color:var(--text-dim);max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-word;display:none}
+  .msg{font-size:.8rem;min-height:1em;margin-top:8px}
+  .msg.ok{color:var(--accent)} .msg.err{color:var(--bad)}
+  .foot{color:var(--text-faint);font-size:.78rem;margin-top:8px}
+  .foot b{color:var(--text-dim)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">i3</div>
+    <h1>iPerf3 Server Console<small>manage iperf3 -s servers on <span id="hn" class="mono">server-iperf3</span></small></h1>
+    <div class="links">
+      <a href="/docs" target="_blank">Swagger API ↗</a>
+      <a href="/redoc" target="_blank">ReDoc ↗</a>
+      <a id="mcplink" href="#" target="_blank">MCP ↗</a>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="label">Add a server</div>
+    <div class="addbar">
+      <div><label class="f">Port</label><input id="newport" value="5202" /></div>
+      <div style="flex:2"><label class="f">Bind interface / address</label><select id="newbind"><option>loading…</option></select></div>
+      <div style="flex:none"><button class="go" id="add">+ Create &amp; start</button></div>
+    </div>
+    <div class="msg" id="addmsg"></div>
+  </div>
+
+  <div id="servers"></div>
+  <div class="foot" id="foot"></div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const J=(p,opt)=>fetch(p,opt).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw (d.detail||d.error||("HTTP "+r.status));return d;});
+const POST=(p,body)=>J(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})});
+function setMsg(el,t,ok){el.textContent=t;el.className="msg "+(ok?"ok":"err");}
+const openLogs=new Set();   // ports whose log pane is open
+
+async function loadInterfaces(){
+  try{const {interfaces:ifs}=await J("/api/interfaces");
+    $("newbind").innerHTML=""; ifs.forEach(i=>{const o=document.createElement("option");o.value=i.ip;o.textContent=i.label;$("newbind").appendChild(o);});
+  }catch(e){ $("newbind").innerHTML="<option value='0.0.0.0'>All (0.0.0.0)</option>"; }
+}
+
+function srvCard(s){
+  const up=s.running;
+  const el=document.createElement("div"); el.className="srv"; el.id="srv-"+s.port;
+  el.innerHTML=`
+    <div class="top">
+      <span class="dot ${up?'up':'down'}"></span>
+      <div><div class="port">:${s.port}</div><div class="meta">${s.bind==='0.0.0.0'?'all interfaces':s.bind}</div></div>
+      <span class="state ${up?'up':'down'}">${up?'running':'stopped'}</span>
+    </div>
+    <dl class="facts">
+      <dt>PID</dt><dd>${s.pid||'—'}</dd>
+      <dt>Listening</dt><dd>${s.listening?'yes':'no'}</dd>
+      <dt>Clients</dt><dd>${s.client_count}</dd>
+    </dl>
+    <div class="btns">
+      <button class="go sm act" data-a="start" ${up?'disabled':''}>Start</button>
+      <button class="warn sm act" data-a="restart">Restart</button>
+      <button class="sm act" data-a="stop" ${up?'':'disabled'}>Stop</button>
+      <button class="sm logbtn">Logs</button>
+      <button class="danger sm del">Delete</button>
+    </div>
+    <div class="conns">
+      <div class="h">Connections <span class="c">${s.client_count}</span></div>
+      <div class="peers"></div>
+      ${s.client_count?'<button class="danger sm dropall" style="margin-top:8px">Disconnect all</button>':''}
+    </div>
+    <pre class="log"></pre>
+    <div class="msg"></div>`;
+  // peers
+  const pe=el.querySelector(".peers");
+  if(!s.clients.length){ pe.innerHTML='<div class="none">no clients connected</div>'; }
+  else s.clients.forEach(p=>{const d=document.createElement("div");d.className="peer";
+    d.innerHTML=`<span>${p}</span><button class="danger sm x">Close</button>`;
+    d.querySelector("button").onclick=()=>act(s.port,()=>POST(`/api/servers/${s.port}/disconnect`,{peer:p}),el);
+    pe.appendChild(d);});
+  // buttons
+  el.querySelectorAll(".act").forEach(b=>b.onclick=()=>act(s.port,()=>POST(`/api/servers/${s.port}/action`,{action:b.dataset.a}),el));
+  el.querySelector(".del").onclick=()=>{ if(confirm(`Delete iperf3 server on port ${s.port}?`)) act(s.port,()=>J(`/api/servers/${s.port}`,{method:"DELETE"}),el,true); };
+  const dropall=el.querySelector(".dropall"); if(dropall) dropall.onclick=()=>act(s.port,()=>POST(`/api/servers/${s.port}/disconnect`,{}),el);
+  // logs toggle
+  const logEl=el.querySelector(".log"), logBtn=el.querySelector(".logbtn");
+  logBtn.onclick=async()=>{ if(openLogs.has(s.port)){openLogs.delete(s.port);logEl.style.display="none";} else {openLogs.add(s.port);logEl.style.display="block";await showLog(s.port,logEl);} };
+  if(openLogs.has(s.port)){ logEl.style.display="block"; showLog(s.port,logEl); }
+  return el;
+}
+async function showLog(port,el){ try{const d=await J(`/api/servers/${port}/logs?lines=60`);el.textContent=d.log;el.scrollTop=el.scrollHeight;}catch(e){el.textContent="log unavailable";} }
+
+async function act(port,fn,el,removed){
+  const m=el.querySelector(".msg"); setMsg(m,"working…",true);
+  try{ const r=await fn(); setMsg(m, r.ok===false?("failed: "+(r.hint||r.stderr||r.error||"")):"ok", r.ok!==false); }
+  catch(e){ setMsg(m,"error: "+e,false); }
+  await refresh(removed?500:300);
+}
+
+async function refresh(delay){
+  if(delay) await new Promise(r=>setTimeout(r,delay));
+  try{
+    const servers=await J("/api/servers");
+    const box=$("servers"); box.innerHTML="";
+    if(!servers.length){ box.innerHTML='<div class="card"><div class="none">No servers yet — add one above.</div></div>'; }
+    else servers.sort((a,b)=>a.port-b.port).forEach(s=>box.appendChild(srvCard(s)));
+  }catch(e){ $("servers").innerHTML=`<div class="card"><div class="msg err">API unreachable: ${e}</div></div>`; }
+}
+
+$("add").onclick=async()=>{
+  $("add").disabled=true; setMsg($("addmsg"),"creating…",true);
+  try{ const r=await POST("/api/servers",{port:parseInt($("newport").value),bind:$("newbind").value});
+    setMsg($("addmsg"), r.ok===false?("failed: "+(r.stderr||r.error)):(`created :${r.port}`), r.ok!==false);
+    await refresh();
+  }catch(e){ setMsg($("addmsg"),"error: "+e,false); }
+  $("add").disabled=false;
+};
+
+async function init(){
+  try{ const h=await J("/api/health"); $("hn").textContent=h.hostname;
+    $("mcplink").href="http://"+location.hostname+":8765/mcp";
+    $("foot").innerHTML=`iperf3 <b>${h.iperf3}</b> · REST at <b>/api/servers</b> · Swagger <b>/docs</b> · MCP <b>${location.hostname}:8765/mcp</b>`;
+  }catch(e){}
+  await loadInterfaces(); await refresh();
+  setInterval(()=>refresh(0), 5000);
+}
+init();
+</script>
+</body>
+</html>

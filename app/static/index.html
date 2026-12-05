@@ -25,7 +25,7 @@
       radial-gradient(1000px 700px at 8% 110%, color-mix(in srgb,var(--accent2) 11%,transparent), transparent 55%),
       linear-gradient(180deg,var(--bg0),var(--bg1));background-attachment:fixed;min-height:100%}
   .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
-  .wrap{max-width:1100px;margin:0 auto;padding:22px clamp(14px,3vw,30px) 40px}
+  .wrap{max-width:none;width:100%;margin:0;padding:22px clamp(14px,3vw,34px) 40px}
 
   header{display:flex;align-items:center;gap:14px;margin-bottom:20px;flex-wrap:wrap}
   .logo{width:40px;height:40px;border-radius:11px;display:grid;place-items:center;
@@ -59,7 +59,10 @@
   button.sm{padding:5px 10px;font-size:.76rem;font-weight:500}
 
   /* server cards */
-  #servers{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:16px}
+  #servers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+  @media(max-width:1200px){#servers{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  @media(max-width:860px){#servers{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:560px){#servers{grid-template-columns:1fr}}
   .srv{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
   .srv .top{display:flex;align-items:center;gap:11px;margin-bottom:12px}
   .dot{width:12px;height:12px;border-radius:50%;background:var(--text-faint);flex:none}

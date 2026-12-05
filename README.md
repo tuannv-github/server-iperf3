@@ -53,5 +53,19 @@ curl -X DELETE localhost:8080/api/servers/5202                     # remove
 
 ## Test against a server
 ```bash
-iperf3 -c <host> -p 5201
+iperf3 -c <host> -p 5201          # TCP
+iperf3 -c <host> -p 5201 -u -b 500M   # UDP (reports jitter + loss)
+```
+
+## Unit tests
+Fast suite (no real iperf3 spawned — the supervisor + shell calls are mocked):
+```bash
+pip install -r requirements-dev.txt
+pytest                      # 15 tests: supervisor logic + REST API
+```
+Or inside the running container:
+```bash
+docker exec iperf3-console pip install -q pytest
+docker cp tests iperf3-console:/app/tests && docker cp pytest.ini iperf3-console:/app/
+docker exec -w /app iperf3-console python -m pytest
 ```

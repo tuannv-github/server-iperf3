@@ -12,25 +12,32 @@ Manage multiple `iperf3 -s` servers on a host via a web console, a RESTful API
   (Swagger UI), `/redoc`, schema `/openapi.json`.
 - **MCP** — streamable HTTP at `http://<host>:8765/mcp`, same actions as tools.
 
-Each managed server is a systemd template instance `iperf3@<port>.service`; its
-bind args live in `/opt/iperf3-console/servers/<port>.env` (`IPERF3_ARGS=...`).
+Runs as **Docker containers with host networking**. The iperf3 servers are
+supervised **child processes inside the console container** (not host systemd);
+each is `iperf3 -s -p <port> [-B <ip>]`, kept alive by a background supervisor,
+with desired state + per-port logs persisted on a Docker volume.
 
 ## Layout
 ```
-app/manage.py      shared management logic (single source of truth)
-app/main.py        FastAPI REST API + serves the web UI
-app/mcp_server.py  MCP server (FastMCP, streamable HTTP :8765)
-app/static/        web console (index.html)
-systemd/           iperf3@.service (template), iperf3-web.service, iperf3-mcp.service
-deploy.sh          install/update on the host (idempotent)
+app/manage.py        process supervisor (single source of truth)
+app/main.py          FastAPI REST API + WebSocket streams + serves the web UI
+app/mcp_server.py    MCP server (FastMCP, streamable HTTP :8765) — thin REST client
+app/static/          web console (index.html)
+Dockerfile           image: python + iperf3 + iproute2
+docker-compose.yml   two services (console :8080, mcp :8765), network_mode host
+deploy.sh            build + up (retires any legacy host-systemd deployment)
+undeploy.sh          down  (--wipe also removes the state/log volume)
 ```
 
 ## Deploy / update (on the host)
 ```bash
-./deploy.sh
+./deploy.sh           # docker compose build && up -d
+./undeploy.sh         # docker compose down (keeps volume)
+./undeploy.sh --wipe  # also wipe desired-state + logs volume
 ```
-Installs iperf3 + a Python venv, syncs to `/opt/iperf3-console`, installs the
-systemd units, and enables `iperf3@5201`, `iperf3-web`, `iperf3-mcp`.
+Host networking means the iperf3 ports + `:8080` + `:8765` are on the host IP.
+`NET_ADMIN` is granted so per-client `ss -K` close works. The default pool
+(`BASE_PORT`/`NUM_PORTS` in docker-compose.yml) is seeded on first run.
 
 ## API examples
 ```bash

@@ -31,11 +31,16 @@ tags_metadata = [
 app = FastAPI(
     title="iPerf3 Server Console API",
     version="1.0.0",
-    description=("Manage multiple `iperf3 -s` servers on this host. "
-                 "Each server is a systemd instance `iperf3@<port>.service`. "
+    description=("Manage multiple `iperf3 -s` servers in this container. "
+                 "Each server is a supervised child process (restart-on-exit). "
                  "The same actions are available over MCP (streamable HTTP on :8765/mcp)."),
     openapi_tags=tags_metadata,
 )
+
+
+@app.on_event("startup")
+def _start_supervisor():
+    manage.start_supervisor()
 
 
 # ---- schemas --------------------------------------------------------------
@@ -179,9 +184,9 @@ async def ws_logs(ws: WebSocket, port: int):
         await ws.send_json({"type": "error", "message": "no server on port %d" % port})
         await ws.close()
         return
-    unit = manage.unit(port)
+    logf = manage.log_file(port)
     proc = await asyncio.create_subprocess_exec(
-        "sudo", "-n", "journalctl", "-u", unit, "-n", "40", "-f", "-o", "short-iso",
+        "tail", "-n", "40", "-F", logf,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
     try:
         while True:

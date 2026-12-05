@@ -1,0 +1,34 @@
+# iPerf3 Server Console — containerized, host networking.
+# The iperf3 -s servers run as supervised child processes INSIDE the console
+# container (not host systemd). Host networking so their ports + the web/MCP
+# ports live directly on the host IP.
+services:
+  console:
+    build: .
+    image: server-iperf3:local
+    container_name: iperf3-console
+    network_mode: host                 # iperf3 ports + :8080 on the host IP
+    cap_add:
+      - NET_ADMIN                       # allows `ss -K` to close one client
+    restart: unless-stopped
+    environment:
+      - BASE_PORT=5201                  # default pool seeded on first run
+      - NUM_PORTS=16
+      - IPERF3_DATA=/app/data
+    volumes:
+      - iperf3-data:/app/data           # desired-state + per-port logs persist
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8080"]
+
+  mcp:
+    image: server-iperf3:local          # reuse the image built by `console`
+    container_name: iperf3-mcp
+    network_mode: host                  # :8765/mcp on the host IP
+    restart: unless-stopped
+    depends_on:
+      - console
+    environment:
+      - CONSOLE_API=http://127.0.0.1:8080
+    command: ["python", "-m", "app.mcp_server"]
+
+volumes:
+  iperf3-data:

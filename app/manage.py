@@ -1,41 +1,40 @@
 #!/usr/bin/env python3
-"""Shared iperf3 multi-server management logic.
+"""iPerf3 multi-server management — process supervisor (container-friendly).
 
-Each managed iperf3 server is a systemd template instance `iperf3@<port>.service`
-whose bind args live in /opt/iperf3-console/servers/<port>.env (IPERF3_ARGS=...).
-Imported by both the REST API (app.main) and the MCP server (app.mcp_server),
-so the two interfaces always behave identically.
+Runs each iperf3 -s as a child process (NOT systemd), tracks them, and a
+background supervisor keeps the desired set alive (restart-on-exit). Desired
+state persists to a JSON file on a Docker volume, so it survives container
+restarts. Used by the REST API (app.main); the MCP server talks to the REST
+API instead of importing this, so there is a single supervisor.
 
-Privileged ops go through `sudo -n` (fcp has passwordless sudo on this lab VM):
-systemctl, journalctl, ss -K.
+No sudo: the container runs as root (host networking + NET_ADMIN cap), so
+ss/ss -K and spawning iperf3 need no privilege escalation.
 """
 import ipaddress
+import json
 import os
-import re
 import socket
 import subprocess
+import threading
 import time
 
-IPERF3 = "/usr/bin/iperf3"
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # /opt/iperf3-console
-SERVERS_DIR = os.path.join(BASE, "servers")
+IPERF3 = os.environ.get("IPERF3_BIN", "/usr/bin/iperf3")
+DATA_DIR = os.environ.get("IPERF3_DATA", "/app/data")
+STATE_FILE = os.path.join(DATA_DIR, "servers.json")
+LOG_DIR = os.path.join(DATA_DIR, "logs")
+BASE_PORT = int(os.environ.get("BASE_PORT", "5201"))
+NUM_PORTS = int(os.environ.get("NUM_PORTS", "16"))
+
+_lock = threading.RLock()
+_procs = {}        # port -> Popen
+_desired = {}      # port -> {"bind": str, "enabled": bool}
+_logfiles = {}     # port -> open file handle
+_started = False
 
 
-# ---- low-level helpers ----------------------------------------------------
+# ---- shell / discovery helpers -------------------------------------------
 def sh(args, timeout=12):
     return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
-
-
-def unit(port):
-    return "iperf3@%d.service" % int(port)
-
-
-def _env_path(port):
-    return os.path.join(SERVERS_DIR, "%d.env" % int(port))
-
-
-def systemctl(port, *actions):
-    return sh(["sudo", "-n", "systemctl", *actions, unit(port)])
 
 
 def iperf3_version():
@@ -62,9 +61,6 @@ def host_interfaces():
 
 
 def port_listening(port):
-    """True if something LISTENs on the port. Read the socket table with ss
-    instead of connecting — dialing an iperf3 control port makes it log
-    'unable to receive cookie' for every probe."""
     try:
         out = sh(["ss", "-ltnH"]).stdout
         suffix = ":" + str(int(port))
@@ -101,74 +97,139 @@ def connected_clients(port):
     return peers
 
 
-# ---- instance config ------------------------------------------------------
-def list_ports():
-    ports = []
+# ---- state persistence ----------------------------------------------------
+def _ensure_dirs():
+    os.makedirs(LOG_DIR, exist_ok=True)
+
+
+def _save():
+    _ensure_dirs()
+    tmp = STATE_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({str(k): v for k, v in _desired.items()}, f)
+    os.replace(tmp, STATE_FILE)
+
+
+def _load():
+    global _desired
     try:
-        for f in os.listdir(SERVERS_DIR):
-            m = re.match(r"(\d+)\.env$", f)
-            if m:
-                ports.append(int(m.group(1)))
+        with open(STATE_FILE) as f:
+            _desired = {int(k): v for k, v in json.load(f).items()}
     except FileNotFoundError:
-        pass
-    return sorted(ports)
+        _desired = {p: {"bind": "0.0.0.0", "enabled": True}
+                    for p in range(BASE_PORT, BASE_PORT + NUM_PORTS)}
+        _ensure_dirs()
+        _save()
+    except Exception:
+        _desired = {}
 
 
-def read_instance(port):
-    bind = "0.0.0.0"
-    try:
-        txt = open(_env_path(port)).read()
-    except FileNotFoundError:
-        return None
-    m = re.search(r'IPERF3_ARGS\s*=\s*"?([^"\n]*)', txt)
-    if m:
-        a = m.group(1).split()
-        if "-B" in a:
-            bind = a[a.index("-B") + 1]
-    return {"port": int(port), "bind": bind}
+# ---- process control (hold _lock) -----------------------------------------
+def _logfile(port):
+    return os.path.join(LOG_DIR, "%d.log" % int(port))
 
 
-def _write_instance(port, bind):
-    os.makedirs(SERVERS_DIR, exist_ok=True)
-    args = "-s -p %d" % int(port)
+def _spawn(port):
+    cfg = _desired.get(port)
+    if not cfg:
+        return
+    bind = cfg.get("bind", "0.0.0.0")
+    args = [IPERF3, "-s", "-p", str(port)]
     if bind and bind != "0.0.0.0":
-        args += " -B %s" % bind
-    with open(_env_path(port), "w") as f:
-        f.write("IPERF3_ARGS=%s\n" % args)
+        args += ["-B", bind]
+    _ensure_dirs()
+    lf = open(_logfile(port), "a", buffering=1)
+    lf.write("[%s] starting: %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), " ".join(args)))
+    _logfiles[port] = lf
+    _procs[port] = subprocess.Popen(args, stdout=lf, stderr=subprocess.STDOUT)
 
 
+def _kill(port):
+    p = _procs.pop(port, None)
+    if p and p.poll() is None:
+        p.terminate()
+        try:
+            p.wait(3)
+        except Exception:
+            p.kill()
+    lf = _logfiles.pop(port, None)
+    if lf:
+        try:
+            lf.close()
+        except Exception:
+            pass
+
+
+def _supervise():
+    while True:
+        try:
+            with _lock:
+                for port, cfg in list(_desired.items()):
+                    if cfg.get("enabled"):
+                        p = _procs.get(port)
+                        if p is None or p.poll() is not None:
+                            _spawn(port)
+                    elif port in _procs:
+                        _kill(port)
+                for port in list(_procs):
+                    if port not in _desired:
+                        _kill(port)
+        except Exception:
+            pass
+        time.sleep(2)
+
+
+def start_supervisor():
+    global _started
+    with _lock:
+        if _started:
+            return
+        _load()
+        _started = True
+    threading.Thread(target=_supervise, daemon=True).start()
+
+
+# ---- validation -----------------------------------------------------------
 def _validate(port, bind):
     port = int(port)
     if not (1 <= port <= 65535):
         raise ValueError("port out of range (1-65535)")
-    if bind and bind != "0.0.0.0":
+    bind = bind or "0.0.0.0"
+    if bind != "0.0.0.0":
         valid = {i["ip"] for i in host_interfaces()}
         if bind not in valid:
-            ipaddress.ip_address(bind)  # raises ValueError if not a valid IP
-    return port, (bind or "0.0.0.0")
+            ipaddress.ip_address(bind)
+    return port, bind
 
 
-# ---- public API (used by REST + MCP) --------------------------------------
+# ---- public API (used by REST; MCP proxies REST) --------------------------
+def list_ports():
+    with _lock:
+        return sorted(_desired)
+
+
+def read_instance(port):
+    with _lock:
+        c = _desired.get(int(port))
+        return {"port": int(port), "bind": c["bind"]} if c else None
+
+
 def status(port):
-    u = unit(port)
-    active = sh(["systemctl", "is-active", u]).stdout.strip()
-    props = sh(["systemctl", "show", u, "-p",
-                "MainPID,SubState,ExecMainStartTimestamp,ActiveEnterTimestamp"]).stdout
-    d = dict(x.split("=", 1) for x in props.splitlines() if "=" in x)
-    pid = d.get("MainPID", "0")
-    inst = read_instance(port) or {"port": int(port), "bind": "0.0.0.0"}
+    with _lock:
+        c = _desired.get(int(port))
+        p = _procs.get(int(port))
+        running = bool(p and p.poll() is None)
+        pid = p.pid if running else 0
+        bind = (c or {}).get("bind", "0.0.0.0")
+        enabled = (c or {}).get("enabled", False)
     peers = connected_clients(port)
     return {
-        **inst,
-        "unit": u,
-        "active": active,
-        "running": active == "active",
-        "substate": d.get("SubState", ""),
-        "pid": int(pid) if pid.isdigit() else 0,
-        "started": d.get("ExecMainStartTimestamp", "") or d.get("ActiveEnterTimestamp", ""),
-        "listening": port_listening(port),
-        "clients": peers,
-        "client_count": len(peers),
+        "port": int(port), "bind": bind, "enabled": enabled,
+        "running": running,
+        "active": "active" if running else ("stopped" if c else "absent"),
+        "substate": "running" if running else "dead",
+        "pid": pid, "listening": port_listening(port),
+        "clients": peers, "client_count": len(peers),
     }
 
 
@@ -178,21 +239,75 @@ def list_servers():
 
 def create_server(port, bind="0.0.0.0"):
     port, bind = _validate(port, bind)
-    if read_instance(port) is not None:
-        raise ValueError("a server on port %d already exists" % port)
-    _write_instance(port, bind)
-    r = systemctl(port, "enable", "--now")
-    time.sleep(0.8)
+    with _lock:
+        if port in _desired:
+            raise ValueError("a server on port %d already exists" % port)
+        _desired[port] = {"bind": bind, "enabled": True}
+        _save()
+        _spawn(port)
+    time.sleep(0.3)
     st = status(port)
-    st["ok"] = r.returncode == 0
-    if r.returncode != 0:
-        st["stderr"] = r.stderr.strip()
+    st["ok"] = st["running"]
     return st
 
 
+def delete_server(port):
+    port = int(port)
+    with _lock:
+        if port not in _desired:
+            raise ValueError("no server on port %d" % port)
+        _kill(port)
+        _desired.pop(port, None)
+        _save()
+    return {"ok": True, "port": port, "deleted": True}
+
+
+def server_action(port, action):
+    port = int(port)
+    if action not in ("start", "stop", "restart"):
+        raise ValueError("action must be start|stop|restart")
+    with _lock:
+        c = _desired.get(port)
+        if not c:
+            raise ValueError("no server on port %d" % port)
+        if action == "start":
+            c["enabled"] = True
+            _save()
+            if not (_procs.get(port) and _procs[port].poll() is None):
+                _spawn(port)
+        elif action == "stop":
+            c["enabled"] = False
+            _save()
+            _kill(port)
+        else:  # restart
+            c["enabled"] = True
+            _save()
+            _kill(port)
+            _spawn(port)
+    time.sleep(0.3)
+    return {"ok": True, "port": port, "action": action, "running": status(port)["running"]}
+
+
+def disconnect(port, peer=None):
+    port = int(port)
+    if read_instance(port) is None:
+        raise ValueError("no server on port %d" % port)
+    if not peer:
+        with _lock:
+            _kill(port)
+            _spawn(port)
+        return {"ok": True, "port": port, "method": "restart", "closed": "all"}
+    ip = _peer_host(peer)
+    ipaddress.ip_address(ip)
+    r = sh(["ss", "-K", "dst", ip, "sport", "=", str(port)])
+    if r.returncode != 0:
+        return {"ok": False, "port": port, "method": "ss -K",
+                "stderr": r.stderr.strip() or r.stdout.strip(),
+                "hint": "need NET_ADMIN cap; use disconnect-all"}
+    return {"ok": True, "port": port, "method": "ss -K", "closed": ip}
+
+
 def next_free_ports(start, count):
-    """`count` ports from `start` upward, skipping ports that already have an
-    instance."""
     used = set(list_ports())
     ports, p = [], int(start)
     while len(ports) < int(count) and p <= 65535:
@@ -227,49 +342,19 @@ def delete_all():
     return {"deleted": [r["port"] for r in results if r.get("ok")], "results": results}
 
 
-def delete_server(port):
-    if read_instance(port) is None:
-        raise ValueError("no server on port %d" % int(port))
-    r = systemctl(port, "disable", "--now")
-    try:
-        os.remove(_env_path(port))
-    except FileNotFoundError:
-        pass
-    return {"ok": r.returncode == 0, "port": int(port), "deleted": True,
-            "stderr": r.stderr.strip()}
-
-
-def server_action(port, action):
-    if action not in ("start", "stop", "restart"):
-        raise ValueError("action must be start|stop|restart")
-    if read_instance(port) is None:
-        raise ValueError("no server on port %d" % int(port))
-    r = systemctl(port, action)
-    time.sleep(0.7)
-    return {"ok": r.returncode == 0, "port": int(port), "action": action,
-            "active": sh(["systemctl", "is-active", unit(port)]).stdout.strip(),
-            "stderr": r.stderr.strip()}
-
-
-def disconnect(port, peer=None):
-    if read_instance(port) is None:
-        raise ValueError("no server on port %d" % int(port))
-    if not peer:
-        r = systemctl(port, "restart")           # drop all cleanly
-        time.sleep(0.7)
-        return {"ok": r.returncode == 0, "port": int(port), "method": "restart", "closed": "all"}
-    ip = _peer_host(peer)
-    ipaddress.ip_address(ip)                      # raises if bad
-    r = sh(["sudo", "-n", "ss", "-K", "dst", ip, "sport", "=", str(int(port))])
-    if r.returncode != 0:
-        return {"ok": False, "port": int(port), "method": "ss -K",
-                "stderr": r.stderr.strip() or r.stdout.strip(),
-                "hint": "kernel may lack socket-destroy; use disconnect-all"}
-    return {"ok": True, "port": int(port), "method": "ss -K", "closed": ip}
-
-
 def logs(port, lines=60):
     lines = max(1, min(int(lines), 500))
-    r = sh(["sudo", "-n", "journalctl", "-u", unit(port), "-n", str(lines),
-            "--no-pager", "-o", "short-iso"])
-    return r.stdout or r.stderr or "(no log)"
+    try:
+        with open(_logfile(port)) as f:
+            data = f.readlines()
+        return "".join(data[-lines:]) or "(no log yet)"
+    except FileNotFoundError:
+        return "(no log yet)"
+
+
+def log_file(port):
+    _ensure_dirs()
+    lf = _logfile(port)
+    if not os.path.exists(lf):
+        open(lf, "a").close()
+    return lf

@@ -84,9 +84,12 @@
   .peer{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:.8rem;padding:4px 0}
   .peer .x{margin-left:auto}
   .none{color:var(--text-faint);font-size:.8rem}
-  pre.log{margin-top:10px;background:var(--bg0);border:1px solid var(--border);border-radius:9px;padding:9px 11px;
-    font-family:var(--mono);font-size:.72rem;color:var(--text-dim);max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-word;display:none}
-  pre.log.on{display:block}
+  .logwrap{display:none;margin-top:10px}
+  .logwrap.on{display:block}
+  .logctl{display:flex;align-items:center;gap:6px;font-size:.72rem;color:var(--text-dim);margin-bottom:6px;cursor:pointer;user-select:none}
+  .logctl input{width:auto;margin:0;accent-color:var(--accent)}
+  pre.log{background:var(--bg0);border:1px solid var(--border);border-radius:9px;padding:9px 11px;margin:0;
+    font-family:var(--mono);font-size:.72rem;color:var(--text-dim);max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-word}
   .logbtn.on{color:var(--accent);border-color:var(--accent)}
   .msg{font-size:.8rem;min-height:1em;margin-top:8px}
   .msg.ok{color:var(--accent)} .msg.err{color:var(--bad)}
@@ -152,7 +155,8 @@ function buildCard(port){
       <button class="danger sm del">Delete</button></div>
     <div class="conns"><div class="h">Connections <span class="c">0</span></div>
       <div class="peers"></div><div class="dropwrap"></div></div>
-    <pre class="log"></pre><div class="msg"></div>`;
+    <div class="logwrap"><label class="logctl"><input type="checkbox" class="follow" checked> Auto-scroll (follow tail)</label><pre class="log"></pre></div>
+    <div class="msg"></div>`;
   el.querySelectorAll(".act").forEach(b=>b.onclick=()=>act(el,()=>POST(`/api/servers/${port}/action`,{action:b.dataset.a})));
   el.querySelector(".del").onclick=()=>{ if(confirm(`Delete iperf3 server on port ${port}?`)) act(el,()=>DEL(`/api/servers/${port}`)); };
   el.querySelector(".logbtn").onclick=()=>toggleLog(port);
@@ -192,14 +196,21 @@ function renderServers(list){
 // ---- live log streaming per card ----
 function toggleLog(port){
   const el=cards[port]; if(!el) return;
-  const pre=el.querySelector(".log"), btn=el.querySelector(".logbtn");
-  if(logWs[port]){ try{logWs[port].close();}catch(_){} delete logWs[port]; pre.classList.remove("on"); btn.classList.remove("on"); return; }
-  pre.classList.add("on"); btn.classList.add("on"); pre.textContent="streaming…";
+  const wrap=el.querySelector(".logwrap"), pre=el.querySelector(".log"),
+        btn=el.querySelector(".logbtn"), follow=el.querySelector(".follow");
+  if(logWs[port]){ try{logWs[port].close();}catch(_){} delete logWs[port]; wrap.classList.remove("on"); btn.classList.remove("on"); return; }
+  wrap.classList.add("on"); btn.classList.add("on"); pre.textContent="streaming…";
+  const atBottom=()=> pre.scrollHeight - pre.scrollTop - pre.clientHeight < 6;
+  // scrolling up pauses follow; scrolling back to the bottom resumes it
+  pre.onscroll=()=>{ follow.checked=atBottom(); };
+  // ticking the box jumps to the bottom and resumes follow
+  follow.onchange=()=>{ if(follow.checked) pre.scrollTop=pre.scrollHeight; };
   const ws=new WebSocket(wsBase()+"/ws/logs/"+port); logWs[port]=ws; let first=true;
   ws.onmessage=e=>{ const d=JSON.parse(e.data);
     if(d.type==="log"){ if(first){pre.textContent="";first=false;} pre.textContent+=(pre.textContent?"\n":"")+d.line;
-      const L=pre.textContent.split("\n"); if(L.length>500)pre.textContent=L.slice(-500).join("\n"); pre.scrollTop=pre.scrollHeight; }
-    else if(d.type==="error"){ pre.textContent=d.message; } };
+      const L=pre.textContent.split("\n"); if(L.length>500)pre.textContent=L.slice(-500).join("\n");
+      if(follow.checked) pre.scrollTop=pre.scrollHeight;   // only auto-scroll while following
+    } else if(d.type==="error"){ pre.textContent=d.message; } };
   ws.onclose=()=>{ if(logWs[port]===ws) delete logWs[port]; };
 }
 

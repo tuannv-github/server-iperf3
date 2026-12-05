@@ -190,6 +190,43 @@ def create_server(port, bind="0.0.0.0"):
     return st
 
 
+def next_free_ports(start, count):
+    """`count` ports from `start` upward, skipping ports that already have an
+    instance."""
+    used = set(list_ports())
+    ports, p = [], int(start)
+    while len(ports) < int(count) and p <= 65535:
+        if p not in used:
+            ports.append(p)
+        p += 1
+    return ports
+
+
+def create_many(start_port=5201, count=1, bind="0.0.0.0"):
+    count = int(count)
+    if not (1 <= count <= 256):
+        raise ValueError("count must be 1-256")
+    results = []
+    for p in next_free_ports(start_port, count):
+        try:
+            results.append(create_server(p, bind))
+        except ValueError as e:
+            results.append({"port": p, "ok": False, "error": str(e)})
+    return {"requested": count,
+            "created": [r["port"] for r in results if r.get("ok") is not False],
+            "results": results}
+
+
+def delete_all():
+    results = []
+    for p in list_ports():
+        try:
+            results.append(delete_server(p))
+        except Exception as e:
+            results.append({"port": p, "ok": False, "error": str(e)})
+    return {"deleted": [r["port"] for r in results if r.get("ok")], "results": results}
+
+
 def delete_server(port):
     if read_instance(port) is None:
         raise ValueError("no server on port %d" % int(port))

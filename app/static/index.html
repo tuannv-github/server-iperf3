@@ -33,19 +33,23 @@
     font-family:var(--display);font-weight:700;font-size:19px;box-shadow:0 6px 20px -6px var(--accent-glow)}
   h1{font-family:var(--display);font-weight:600;font-size:1.3rem;letter-spacing:-.01em;line-height:1.1}
   h1 small{display:block;font-family:var(--sans);font-weight:400;font-size:.76rem;color:var(--text-dim);margin-top:2px}
-  .links{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+  .links{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   .links a{font-size:.78rem;color:var(--text-dim);text-decoration:none;background:var(--surface);
     border:1px solid var(--border);border-radius:9px;padding:7px 12px}
   .links a:hover{border-color:var(--accent);color:var(--accent)}
+  .livedot{font-size:.76rem;color:var(--text-faint);display:flex;align-items:center;gap:7px;
+    background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:7px 12px}
+  .livedot .d{width:8px;height:8px;border-radius:50%;background:var(--text-faint)}
+  .livedot.on{color:var(--accent)} .livedot.on .d{background:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent);animation:pulse 1.6s infinite}
+  @keyframes pulse{50%{opacity:.4}}
 
   .card{background:var(--surface);border:1px solid var(--border);border-radius:16px;
     padding:16px 18px;box-shadow:var(--shadow);backdrop-filter:blur(6px);margin-bottom:16px}
   .label{font-size:.68rem;letter-spacing:.11em;text-transform:uppercase;color:var(--text-faint);
     font-weight:600;margin-bottom:12px;font-family:var(--display)}
 
-  /* add bar */
   .addbar{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap}
-  .addbar>div{flex:1;min-width:130px}
+  .addbar>div{flex:1;min-width:120px}
   label.f{display:block;font-size:.7rem;letter-spacing:.04em;text-transform:uppercase;color:var(--text-dim);margin-bottom:5px}
   select,input{width:100%;padding:9px 11px;font-size:15px;font-family:var(--sans);
     background:var(--bg0);color:var(--text);border:1px solid var(--border-2);border-radius:9px}
@@ -58,7 +62,6 @@
   button.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,var(--border-2))}
   button.sm{padding:5px 10px;font-size:.76rem;font-weight:500}
 
-  /* server cards */
   #servers{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
   @media(max-width:1200px){#servers{grid-template-columns:repeat(3,minmax(0,1fr))}}
   @media(max-width:860px){#servers{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -82,7 +85,9 @@
   .peer .x{margin-left:auto}
   .none{color:var(--text-faint);font-size:.8rem}
   pre.log{margin-top:10px;background:var(--bg0);border:1px solid var(--border);border-radius:9px;padding:9px 11px;
-    font-family:var(--mono);font-size:.72rem;color:var(--text-dim);max-height:160px;overflow:auto;white-space:pre-wrap;word-break:break-word;display:none}
+    font-family:var(--mono);font-size:.72rem;color:var(--text-dim);max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-word;display:none}
+  pre.log.on{display:block}
+  .logbtn.on{color:var(--accent);border-color:var(--accent)}
   .msg{font-size:.8rem;min-height:1em;margin-top:8px}
   .msg.ok{color:var(--accent)} .msg.err{color:var(--bad)}
   .foot{color:var(--text-faint);font-size:.78rem;margin-top:8px}
@@ -95,18 +100,21 @@
     <div class="logo">i3</div>
     <h1>iPerf3 Server Console<small>manage iperf3 -s servers on <span id="hn" class="mono">server-iperf3</span></small></h1>
     <div class="links">
-      <a href="/docs" target="_blank">Swagger API ↗</a>
+      <span class="livedot" id="live"><span class="d"></span><span id="livetxt">connecting…</span></span>
+      <a href="/docs" target="_blank">Swagger ↗</a>
       <a href="/redoc" target="_blank">ReDoc ↗</a>
       <a id="mcplink" href="#" target="_blank">MCP ↗</a>
     </div>
   </header>
 
   <div class="card">
-    <div class="label">Add a server</div>
+    <div class="label">Deploy servers</div>
     <div class="addbar">
-      <div><label class="f">Port</label><input id="newport" value="5202" /></div>
+      <div style="flex:none;width:120px"><label class="f">Start port</label><input id="startport" value="5201" /></div>
+      <div style="flex:none;width:150px"><label class="f"># of servers</label><input id="count" value="16" /></div>
       <div style="flex:2"><label class="f">Bind interface / address</label><select id="newbind"><option>loading…</option></select></div>
-      <div style="flex:none"><button class="go" id="add">+ Create &amp; start</button></div>
+      <div style="flex:none"><button class="go" id="deploy">+ Deploy</button></div>
+      <div style="flex:none"><button class="danger" id="undeployall">Undeploy all</button></div>
     </div>
     <div class="msg" id="addmsg"></div>
   </div>
@@ -118,9 +126,116 @@
 <script>
 const $=id=>document.getElementById(id);
 const J=(p,opt)=>fetch(p,opt).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw (d.detail||d.error||("HTTP "+r.status));return d;});
-const POST=(p,body)=>J(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{})});
+const POST=(p,b)=>J(p,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b||{})});
+const DEL=(p)=>J(p,{method:"DELETE"});
+const wsBase=()=>(location.protocol==="https:"?"wss://":"ws://")+location.host;
 function setMsg(el,t,ok){el.textContent=t;el.className="msg "+(ok?"ok":"err");}
-const openLogs=new Set();   // ports whose log pane is open
+
+const cards={};     // port -> card element
+const logWs={};     // port -> WebSocket for live log
+
+// ---- build one server card (skeleton, static per port) ----
+function buildCard(port){
+  const el=document.createElement("div"); el.className="srv"; el.id="srv-"+port;
+  el.innerHTML=`
+    <div class="top"><span class="dot"></span>
+      <div><div class="port">:${port}</div><div class="meta"></div></div>
+      <span class="state"></span></div>
+    <dl class="facts"><dt>PID</dt><dd class="f-pid">—</dd>
+      <dt>Listening</dt><dd class="f-listen">—</dd>
+      <dt>Clients</dt><dd class="f-clients">—</dd></dl>
+    <div class="btns">
+      <button class="go sm act" data-a="start">Start</button>
+      <button class="warn sm act" data-a="restart">Restart</button>
+      <button class="sm act" data-a="stop">Stop</button>
+      <button class="sm logbtn">Logs</button>
+      <button class="danger sm del">Delete</button></div>
+    <div class="conns"><div class="h">Connections <span class="c">0</span></div>
+      <div class="peers"></div><div class="dropwrap"></div></div>
+    <pre class="log"></pre><div class="msg"></div>`;
+  el.querySelectorAll(".act").forEach(b=>b.onclick=()=>act(el,()=>POST(`/api/servers/${port}/action`,{action:b.dataset.a})));
+  el.querySelector(".del").onclick=()=>{ if(confirm(`Delete iperf3 server on port ${port}?`)) act(el,()=>DEL(`/api/servers/${port}`)); };
+  el.querySelector(".logbtn").onclick=()=>toggleLog(port);
+  return el;
+}
+
+function updateCard(el,s){
+  const up=s.running;
+  el.querySelector(".dot").className="dot "+(up?"up":"down");
+  el.querySelector(".meta").textContent=s.bind==="0.0.0.0"?"all interfaces":s.bind;
+  const st=el.querySelector(".state"); st.textContent=up?"running":"stopped"; st.className="state "+(up?"up":"down");
+  el.querySelector(".f-pid").textContent=s.pid||"—";
+  el.querySelector(".f-listen").textContent=s.listening?"yes":"no";
+  el.querySelector(".f-clients").textContent=s.client_count;
+  el.querySelector('[data-a="start"]').disabled=up;
+  el.querySelector('[data-a="stop"]').disabled=!up;
+  el.querySelector(".conns .c").textContent=s.client_count;
+  const pe=el.querySelector(".peers"); pe.innerHTML="";
+  if(!s.clients.length){ pe.innerHTML='<div class="none">no clients</div>'; }
+  else s.clients.forEach(p=>{const d=document.createElement("div");d.className="peer";
+    d.innerHTML=`<span>${p}</span><button class="danger sm x">Close</button>`;
+    d.querySelector("button").onclick=()=>act(el,()=>POST(`/api/servers/${s.port}/disconnect`,{peer:p}));
+    pe.appendChild(d);});
+  const dw=el.querySelector(".dropwrap");
+  dw.innerHTML=s.client_count?'<button class="danger sm dropall" style="margin-top:8px">Disconnect all</button>':'';
+  if(s.client_count) dw.querySelector(".dropall").onclick=()=>act(el,()=>POST(`/api/servers/${s.port}/disconnect`,{}));
+}
+
+function renderServers(list){
+  const box=$("servers"); const seen=new Set();
+  list.sort((a,b)=>a.port-b.port);
+  list.forEach(s=>{ seen.add(s.port); let el=cards[s.port]; if(!el){el=buildCard(s.port);cards[s.port]=el;} updateCard(el,s); box.appendChild(el); });
+  Object.keys(cards).map(Number).forEach(p=>{ if(!seen.has(p)){ if(logWs[p]){try{logWs[p].close();}catch(_){} delete logWs[p];} cards[p].remove(); delete cards[p]; } });
+  if(!list.length) box.innerHTML='<div class="card"><div class="none">No servers — deploy some above.</div></div>';
+}
+
+// ---- live log streaming per card ----
+function toggleLog(port){
+  const el=cards[port]; if(!el) return;
+  const pre=el.querySelector(".log"), btn=el.querySelector(".logbtn");
+  if(logWs[port]){ try{logWs[port].close();}catch(_){} delete logWs[port]; pre.classList.remove("on"); btn.classList.remove("on"); return; }
+  pre.classList.add("on"); btn.classList.add("on"); pre.textContent="streaming…";
+  const ws=new WebSocket(wsBase()+"/ws/logs/"+port); logWs[port]=ws; let first=true;
+  ws.onmessage=e=>{ const d=JSON.parse(e.data);
+    if(d.type==="log"){ if(first){pre.textContent="";first=false;} pre.textContent+=(pre.textContent?"\n":"")+d.line;
+      const L=pre.textContent.split("\n"); if(L.length>500)pre.textContent=L.slice(-500).join("\n"); pre.scrollTop=pre.scrollHeight; }
+    else if(d.type==="error"){ pre.textContent=d.message; } };
+  ws.onclose=()=>{ if(logWs[port]===ws) delete logWs[port]; };
+}
+
+// ---- generic action w/ per-card message ----
+async function act(el,fn){ const m=el.querySelector(".msg"); setMsg(m,"working…",true);
+  try{ const r=await fn(); setMsg(m, r&&r.ok===false?("failed: "+(r.hint||r.stderr||r.error||"")):"ok", !(r&&r.ok===false)); }
+  catch(e){ setMsg(m,"error: "+e,false); } }
+
+// ---- live stream of server list ----
+let sws=null, live=false;
+function setLive(on){ live=on; const el=$("live"); el.className="livedot"+(on?" on":""); $("livetxt").textContent=on?"live":"reconnecting…"; }
+function connectWS(){
+  try{ sws=new WebSocket(wsBase()+"/ws/servers"); }catch(e){ setLive(false); return; }
+  sws.onopen=()=>setLive(true);
+  sws.onmessage=e=>{ const d=JSON.parse(e.data); if(d.type==="servers") renderServers(d.servers); };
+  sws.onclose=()=>{ setLive(false); setTimeout(connectWS,3000); };
+  sws.onerror=()=>{ try{sws.close();}catch(_){} };
+}
+// REST fallback poll only while the stream is down
+setInterval(async()=>{ if(!live){ try{renderServers(await J("/api/servers"));}catch(_){ } } }, 5000);
+
+// ---- deploy / undeploy ----
+$("deploy").onclick=async()=>{
+  $("deploy").disabled=true; setMsg($("addmsg"),"deploying…",true);
+  try{ const r=await POST("/api/servers/bulk",{start_port:parseInt($("startport").value||"5201"),count:parseInt($("count").value||"1"),bind:$("newbind").value});
+    setMsg($("addmsg"),`deployed ${r.created.length} server(s): ${r.created.join(", ")||"none (all existed?)"}`,true);
+  }catch(e){ setMsg($("addmsg"),"error: "+e,false); }
+  $("deploy").disabled=false;
+};
+$("undeployall").onclick=async()=>{
+  if(!confirm("Undeploy (stop + remove) ALL iperf3 servers?")) return;
+  $("undeployall").disabled=true; setMsg($("addmsg"),"undeploying all…",true);
+  try{ const r=await DEL("/api/servers"); setMsg($("addmsg"),`removed ${r.deleted.length} server(s)`,true); }
+  catch(e){ setMsg($("addmsg"),"error: "+e,false); }
+  $("undeployall").disabled=false;
+};
 
 async function loadInterfaces(){
   try{const {interfaces:ifs}=await J("/api/interfaces");
@@ -128,86 +243,14 @@ async function loadInterfaces(){
   }catch(e){ $("newbind").innerHTML="<option value='0.0.0.0'>All (0.0.0.0)</option>"; }
 }
 
-function srvCard(s){
-  const up=s.running;
-  const el=document.createElement("div"); el.className="srv"; el.id="srv-"+s.port;
-  el.innerHTML=`
-    <div class="top">
-      <span class="dot ${up?'up':'down'}"></span>
-      <div><div class="port">:${s.port}</div><div class="meta">${s.bind==='0.0.0.0'?'all interfaces':s.bind}</div></div>
-      <span class="state ${up?'up':'down'}">${up?'running':'stopped'}</span>
-    </div>
-    <dl class="facts">
-      <dt>PID</dt><dd>${s.pid||'—'}</dd>
-      <dt>Listening</dt><dd>${s.listening?'yes':'no'}</dd>
-      <dt>Clients</dt><dd>${s.client_count}</dd>
-    </dl>
-    <div class="btns">
-      <button class="go sm act" data-a="start" ${up?'disabled':''}>Start</button>
-      <button class="warn sm act" data-a="restart">Restart</button>
-      <button class="sm act" data-a="stop" ${up?'':'disabled'}>Stop</button>
-      <button class="sm logbtn">Logs</button>
-      <button class="danger sm del">Delete</button>
-    </div>
-    <div class="conns">
-      <div class="h">Connections <span class="c">${s.client_count}</span></div>
-      <div class="peers"></div>
-      ${s.client_count?'<button class="danger sm dropall" style="margin-top:8px">Disconnect all</button>':''}
-    </div>
-    <pre class="log"></pre>
-    <div class="msg"></div>`;
-  // peers
-  const pe=el.querySelector(".peers");
-  if(!s.clients.length){ pe.innerHTML='<div class="none">no clients connected</div>'; }
-  else s.clients.forEach(p=>{const d=document.createElement("div");d.className="peer";
-    d.innerHTML=`<span>${p}</span><button class="danger sm x">Close</button>`;
-    d.querySelector("button").onclick=()=>act(s.port,()=>POST(`/api/servers/${s.port}/disconnect`,{peer:p}),el);
-    pe.appendChild(d);});
-  // buttons
-  el.querySelectorAll(".act").forEach(b=>b.onclick=()=>act(s.port,()=>POST(`/api/servers/${s.port}/action`,{action:b.dataset.a}),el));
-  el.querySelector(".del").onclick=()=>{ if(confirm(`Delete iperf3 server on port ${s.port}?`)) act(s.port,()=>J(`/api/servers/${s.port}`,{method:"DELETE"}),el,true); };
-  const dropall=el.querySelector(".dropall"); if(dropall) dropall.onclick=()=>act(s.port,()=>POST(`/api/servers/${s.port}/disconnect`,{}),el);
-  // logs toggle
-  const logEl=el.querySelector(".log"), logBtn=el.querySelector(".logbtn");
-  logBtn.onclick=async()=>{ if(openLogs.has(s.port)){openLogs.delete(s.port);logEl.style.display="none";} else {openLogs.add(s.port);logEl.style.display="block";await showLog(s.port,logEl);} };
-  if(openLogs.has(s.port)){ logEl.style.display="block"; showLog(s.port,logEl); }
-  return el;
-}
-async function showLog(port,el){ try{const d=await J(`/api/servers/${port}/logs?lines=60`);el.textContent=d.log;el.scrollTop=el.scrollHeight;}catch(e){el.textContent="log unavailable";} }
-
-async function act(port,fn,el,removed){
-  const m=el.querySelector(".msg"); setMsg(m,"working…",true);
-  try{ const r=await fn(); setMsg(m, r.ok===false?("failed: "+(r.hint||r.stderr||r.error||"")):"ok", r.ok!==false); }
-  catch(e){ setMsg(m,"error: "+e,false); }
-  await refresh(removed?500:300);
-}
-
-async function refresh(delay){
-  if(delay) await new Promise(r=>setTimeout(r,delay));
-  try{
-    const servers=await J("/api/servers");
-    const box=$("servers"); box.innerHTML="";
-    if(!servers.length){ box.innerHTML='<div class="card"><div class="none">No servers yet — add one above.</div></div>'; }
-    else servers.sort((a,b)=>a.port-b.port).forEach(s=>box.appendChild(srvCard(s)));
-  }catch(e){ $("servers").innerHTML=`<div class="card"><div class="msg err">API unreachable: ${e}</div></div>`; }
-}
-
-$("add").onclick=async()=>{
-  $("add").disabled=true; setMsg($("addmsg"),"creating…",true);
-  try{ const r=await POST("/api/servers",{port:parseInt($("newport").value),bind:$("newbind").value});
-    setMsg($("addmsg"), r.ok===false?("failed: "+(r.stderr||r.error)):(`created :${r.port}`), r.ok!==false);
-    await refresh();
-  }catch(e){ setMsg($("addmsg"),"error: "+e,false); }
-  $("add").disabled=false;
-};
-
 async function init(){
   try{ const h=await J("/api/health"); $("hn").textContent=h.hostname;
     $("mcplink").href="http://"+location.hostname+":8765/mcp";
-    $("foot").innerHTML=`iperf3 <b>${h.iperf3}</b> · REST at <b>/api/servers</b> · Swagger <b>/docs</b> · MCP <b>${location.hostname}:8765/mcp</b>`;
+    $("foot").innerHTML=`iperf3 <b>${h.iperf3}</b> · REST <b>/api/servers</b> · Swagger <b>/docs</b> · WS <b>/ws/servers</b>, <b>/ws/logs/{port}</b> · MCP <b>${location.hostname}:8765/mcp</b>`;
   }catch(e){}
-  await loadInterfaces(); await refresh();
-  setInterval(()=>refresh(0), 5000);
+  await loadInterfaces();
+  try{ renderServers(await J("/api/servers")); }catch(_){}   // instant paint
+  connectWS();                                               // then live stream
 }
 init();
 </script>

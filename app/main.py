@@ -8,10 +8,11 @@ served at /docs, ReDoc at /redoc, and the OpenAPI schema at /openapi.json.
 The same operations are exposed over MCP by app.mcp_server (streamable HTTP).
 All logic lives in app.manage so REST and MCP stay in lockstep.
 """
+import asyncio
 import os
 from typing import Optional, List
 
-from fastapi import FastAPI, Path, Query, HTTPException
+from fastapi import FastAPI, Path, Query, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -68,6 +69,25 @@ def create_server(req: ServerCreate):
         return manage.create_server(req.port, req.bind)
     except ValueError as e:
         _err(e)
+
+
+class BulkCreate(BaseModel):
+    start_port: int = Field(5201, ge=1, le=65535, examples=[5201])
+    count: int = Field(1, ge=1, le=256, examples=[16])
+    bind: str = Field("0.0.0.0", examples=["0.0.0.0"])
+
+
+@app.post("/api/servers/bulk", tags=["servers"], summary="Deploy N servers from a start port")
+def bulk_create(req: BulkCreate):
+    try:
+        return manage.create_many(req.start_port, req.count, req.bind)
+    except ValueError as e:
+        _err(e)
+
+
+@app.delete("/api/servers", tags=["servers"], summary="Undeploy ALL servers")
+def undeploy_all():
+    return manage.delete_all()
 
 
 @app.get("/api/servers/{port}", tags=["servers"], summary="Get one server's status")
@@ -129,6 +149,56 @@ def interfaces():
 def health():
     return {"ok": True, "hostname": os.uname().nodename,
             "iperf3": manage.iperf3_version(), "servers": len(manage.list_ports())}
+
+
+# ---- WebSocket streams (server -> console) --------------------------------
+@app.websocket("/ws/servers")
+async def ws_servers(ws: WebSocket):
+    """Push the full server list (status + connections) every ~2s."""
+    await ws.accept()
+    loop = asyncio.get_event_loop()
+    try:
+        while True:
+            servers = await loop.run_in_executor(None, manage.list_servers)
+            await ws.send_json({"type": "servers", "servers": servers})
+            await asyncio.sleep(2)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    except Exception:
+        try:
+            await ws.close()
+        except Exception:
+            pass
+
+
+@app.websocket("/ws/logs/{port}")
+async def ws_logs(ws: WebSocket, port: int):
+    """Stream a server's journal live (journalctl -f) line by line."""
+    await ws.accept()
+    if manage.read_instance(port) is None:
+        await ws.send_json({"type": "error", "message": "no server on port %d" % port})
+        await ws.close()
+        return
+    unit = manage.unit(port)
+    proc = await asyncio.create_subprocess_exec(
+        "sudo", "-n", "journalctl", "-u", unit, "-n", "40", "-f", "-o", "short-iso",
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    try:
+        while True:
+            line = await proc.stdout.readline()
+            if not line:
+                break
+            await ws.send_json({"type": "log", "port": port,
+                                "line": line.decode("utf-8", "replace").rstrip()})
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    except Exception:
+        pass
+    finally:
+        try:
+            proc.kill()
+        except Exception:
+            pass
 
 
 # ---- UI -------------------------------------------------------------------

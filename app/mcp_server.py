@@ -37,9 +37,21 @@ def create_server(port: int, bind: str = "0.0.0.0") -> dict:
 
 
 @mcp.tool()
+def deploy_servers(start_port: int = 5201, count: int = 1, bind: str = "0.0.0.0") -> dict:
+    """Deploy `count` iperf3 servers starting at start_port (skips ports already in use)."""
+    return manage.create_many(start_port, count, bind)
+
+
+@mcp.tool()
 def delete_server(port: int) -> dict:
     """Stop and remove the iperf3 server on the given port."""
     return manage.delete_server(port)
+
+
+@mcp.tool()
+def undeploy_all() -> dict:
+    """Stop and remove ALL iperf3 servers."""
+    return manage.delete_all()
 
 
 @mcp.tool()

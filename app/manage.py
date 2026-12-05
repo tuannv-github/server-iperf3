@@ -62,12 +62,19 @@ def host_interfaces():
 
 
 def port_listening(port):
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    s.settimeout(0.4)
+    """True if something LISTENs on the port. Read the socket table with ss
+    instead of connecting — dialing an iperf3 control port makes it log
+    'unable to receive cookie' for every probe."""
     try:
-        return s.connect_ex(("127.0.0.1", int(port))) == 0
-    finally:
-        s.close()
+        out = sh(["ss", "-ltnH"]).stdout
+        suffix = ":" + str(int(port))
+        for line in out.splitlines():
+            p = line.split()
+            if len(p) >= 4 and p[3].endswith(suffix):
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _peer_host(peer):
